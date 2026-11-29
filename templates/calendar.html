@@ -8,11 +8,11 @@
             title="{{ chip_title }} — click to edit or unblock"
             data-edit-booking data-id="{{ b.id }}" data-date="{{ b.booking_date.isoformat() }}"
             data-slot="{{ b.slot }}" data-by="{{ b.booked_by }}" data-note="{{ b.note }}">
-      {{ b.slot }}{% if b.booked_by %}<span class="cal__who"> · {{ b.booked_by }}</span>{% endif %}
+      {{ b.slot }}{% if b.booked_by %}<span class="cal__who"><span class="cal__sep"> · </span>{{ b.booked_by }}</span>{% endif %}
     </button>
   {% else %}
     <div class="cal__chip {{ 'cal__chip--full' if whole else 'cal__chip--booked' }}" title="{{ chip_title }}">
-      {{ b.slot }}{% if b.booked_by %}<span class="cal__who"> · {{ b.booked_by }}</span>{% endif %}
+      {{ b.slot }}{% if b.booked_by %}<span class="cal__who"><span class="cal__sep"> · </span>{{ b.booked_by }}</span>{% endif %}
     </div>
   {% endif %}
 {% endmacro %}
