@@ -32,7 +32,7 @@
   <div class="kpi kpi--net">
     <div class="kpi__label">Salary ({{ period.label }})</div>
     <div class="kpi__value"><span class="cur">{{ CURRENCY }}</span>{{ settlement.salary_total | money }}</div>
-    <div class="kpi__meta">{{ settlement.months }} month{{ '' if settlement.months == 1 else 's' }} &times; active watchmen</div>
+    <div class="kpi__meta">{{ settlement.months }} month{{ '' if settlement.months == 1 else 's' }}, each at that month&rsquo;s salary</div>
   </div>
   <div class="kpi kpi--debit">
     <div class="kpi__label">Petty cash taken</div>
@@ -54,7 +54,7 @@
         <thead>
           <tr>
             <th>Watchman</th>
-            <th class="num">Monthly salary</th>
+            <th class="num">Default salary</th>
             <th class="num">Salary ({{ settlement.months }} mo)</th>
             <th class="num">Petty cash</th>
             <th class="num">Net payable</th>
@@ -64,7 +64,7 @@
           {% for row in settlement.rows %}
             <tr>
               <td class="nowrap"><strong>{{ row.name }}</strong></td>
-              <td class="num">{{ CURRENCY }}{{ row.monthly_salary | money }}</td>
+              <td class="num">{{ CURRENCY }}{{ row.monthly_salary | money }}{% if row.varies %}<div class="small muted">varies by month</div>{% endif %}</td>
               <td class="num">{{ CURRENCY }}{{ row.salary | money }}</td>
               <td class="num v-neg">{{ '−' if row.petty > 0 else '' }}{{ CURRENCY }}{{ row.petty | money }}</td>
               <td class="num {{ 'v-neg' if row.net < 0 else 'v-pos' }}"><strong>{{ CURRENCY }}{{ row.net | money }}</strong></td>
@@ -87,6 +87,69 @@
         {% endif %}
       </table>
     </div>
+  </div>
+</div>
+
+<div class="card" style="margin-bottom:1rem">
+  <div class="card__head">
+    <h2>Salary by month &mdash; {{ period.label }}</h2>
+    <span class="spacer"></span>
+    <span class="small muted">Each month starts at the watchman&rsquo;s default. Change a month to override it.</span>
+  </div>
+  <div class="card__body{{ '' if is_admin else ' card__body--flush' }}">
+    {% if settlement.rows %}
+    {% if is_admin %}<form method="post" action="{{ url_for('watchmen_salaries_save') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="next" value="{{ request.full_path }}">{% endif %}
+      <div class="table-scroll">
+        <table class="ledger{{ ' ledger--edit' if is_admin }}">
+          <thead><tr>
+            <th>Month</th>
+            {% for row in settlement.rows %}<th class="num">{{ row.name }}</th>{% endfor %}
+            <th class="num">Total</th>
+          </tr></thead>
+          <tbody>
+            {% for m in settlement.month_starts %}
+              {% set ns = namespace(total=0) %}
+              <tr>
+                <td class="nowrap">{{ m.strftime('%b %Y') }}</td>
+                {% for row in settlement.rows %}
+                  {% set cell = settlement.grid[(row.watchman.id, m)] %}
+                  {% set ns.total = ns.total + cell[0] %}
+                  <td class="num">
+                    {% if is_admin %}
+                      <input type="text" inputmode="decimal" class="num{{ ' pay--override' if cell[1] }}"
+                             name="pay_{{ row.watchman.id }}_{{ m.strftime('%Y-%m') }}" value="{{ cell[0] | money }}"
+                             placeholder="{{ row.monthly_salary | money }}" style="max-width:140px"
+                             aria-label="Salary for {{ row.name }} in {{ m.strftime('%B %Y') }}"
+                             title="{{ 'Set for this month (default ' ~ CURRENCY ~ (row.monthly_salary | money) ~ ')' if cell[1] else 'Default salary' }}">
+                    {% else %}
+                      <span class="{{ 'pay--override' if cell[1] }}">{{ CURRENCY }}{{ cell[0] | money }}</span>
+                    {% endif %}
+                  </td>
+                {% endfor %}
+                <td class="num"><strong>{{ CURRENCY }}{{ ns.total | money }}</strong></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td>Total</td>
+              {% for row in settlement.rows %}<td class="num">{{ CURRENCY }}{{ row.salary | money }}</td>{% endfor %}
+              <td class="num">{{ CURRENCY }}{{ settlement.salary_total | money }}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    {% if is_admin %}
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap;margin-top:1rem">
+        <span class="small muted">Highlighted months differ from the default. Clear a box, or type the default, to go back to it.</span>
+        <button class="btn btn--primary" type="submit">Save monthly salaries</button>
+      </div>
+    </form>{% endif %}
+    {% else %}
+      <div class="empty"><p>No active watchmen.</p></div>
+    {% endif %}
   </div>
 </div>
 
@@ -134,7 +197,7 @@
   <div class="card__head">
     <h2>Watchmen &amp; salaries</h2>
     <span class="spacer"></span>
-    <span class="small muted">Monthly salary per watchman.</span>
+    <span class="small muted">Default salary per watchman, used for any month not set above.</span>
   </div>
   <div class="card__body">
     <form method="post" action="{{ url_for('watchmen_save') }}">
@@ -142,7 +205,7 @@
       <input type="hidden" name="next" value="{{ request.full_path }}">
       <div class="table-scroll">
         <table class="ledger">
-          <thead><tr><th>Name</th><th class="num" style="width:180px">Monthly salary ({{ CURRENCY }})</th><th style="width:110px">Active</th></tr></thead>
+          <thead><tr><th>Name</th><th class="num" style="width:180px">Default salary ({{ CURRENCY }})</th><th style="width:110px">Active</th></tr></thead>
           <tbody>
             {% for w in all_watchmen %}
               <tr>

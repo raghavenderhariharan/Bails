@@ -5,6 +5,7 @@ and partner profit shares.
 """
 import calendar as _calendar
 import os
+import re
 import secrets
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -34,7 +35,7 @@ from models import (
     EXPENSE, EXPENSE_CATEGORIES, INCOME, INCOME_CATEGORIES, KINDS,
     BOOKING_SLOTS, FULL_DAY, ROLE_ADMIN, ROLE_LABELS, ROLE_PARTNER, ROLES, SLOTS,
     DEFAULT_MAIL_RECIPIENTS, ExPartner, GroundBooking, GroundPayment, MailRecipient, Partner, Setting,
-    Transaction, Watchman, db,
+    Transaction, Watchman, WatchmanSalary, db,
 )
 import mailer
 import sitesync
@@ -1406,6 +1407,56 @@ def _register_routes(app: Flask) -> None:
             all_watchmen=Watchman.query.order_by(Watchman.sort_order, Watchman.id).all(),
             **_filter_context(period),
         )
+
+    @app.post("/watchmen/salaries")
+    @admin_required
+    def watchmen_salaries_save():
+        """Save the salary-by-month grid. A month left at the default stores nothing."""
+        target = request.form.get("next")
+        watchmen = {w.id: w for w in Watchman.query.all()}
+        changes = []
+        try:
+            for key, raw in request.form.items():
+                m = re.fullmatch(r"pay_(\d+)_(\d{4})-(\d{2})", key)
+                if not m:
+                    continue
+                w = watchmen.get(int(m.group(1)))
+                if w is None:
+                    continue
+                try:
+                    month = date(int(m.group(2)), int(m.group(3)), 1)
+                except ValueError:
+                    continue
+                text_value = (raw or "").strip().replace(",", "")
+                try:
+                    amount = q2(Decimal(text_value)) if text_value else q2(w.monthly_salary)
+                except (InvalidOperation, ValueError):
+                    raise FormError(f"Salary for {w.name} in {month:%b %Y} must be a number.")
+                if not amount.is_finite() or amount < 0 or amount >= Decimal("100000000"):
+                    raise FormError(f"Salary for {w.name} in {month:%b %Y} looks wrong \u2014 check it.")
+                changes.append((w, month, amount))
+        except FormError as exc:
+            flash(str(exc), "error")
+            return _safe_redirect(target, "watchmen")
+
+        existing = {(r.watchman_id, r.month): r for r in WatchmanSalary.query.filter(
+            WatchmanSalary.watchman_id.in_([w.id for w, _, _ in changes] or [0])).all()}
+        changed = 0
+        for w, month, amount in changes:
+            row = existing.get((w.id, month))
+            if amount == q2(w.monthly_salary):
+                if row is not None:
+                    db.session.delete(row)  # back to the default
+                    changed += 1
+            elif row is None:
+                db.session.add(WatchmanSalary(watchman_id=w.id, month=month, amount=amount))
+                changed += 1
+            elif q2(row.amount) != amount:
+                row.amount = amount
+                changed += 1
+        db.session.commit()
+        flash("Monthly salaries saved." if changed else "No salary changes to save.", "success")
+        return _safe_redirect(target, "watchmen")
 
     @app.post("/watchmen/save")
     @admin_required

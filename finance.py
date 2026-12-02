@@ -357,31 +357,67 @@ def months_in_period(period: Period) -> int:
     Salary is monthly, so a quarter is 3 months of salary, a year is 12, and so
     on. ``all`` time is measured across the data that exists.
     """
+    return len(period_month_starts(period))
+
+
+def period_month_starts(period: Period) -> list:
+    """The first day of every month the period touches (at least one).
+    Open-ended periods run across the data that exists."""
     start, end = period.start, period.end
     if start is None or end is None:
         first, last = data_bounds()
         start = start or first
         end = end or last
         if start is None or end is None:
-            return 1
-    span = (end.year - start.year) * 12 + (end.month - start.month) + 1
-    return max(1, span)
+            today = date.today()
+            return [date(today.year, today.month, 1)]
+    if start > end:
+        start, end = end, start
+    out = []
+    for index in range(_month_index(start), _month_index(end) + 1):
+        yy, mm = _from_month_index(index)
+        out.append(date(yy, mm, 1))
+    return out
+
+
+def salary_grid(watchmen: list, months: list) -> dict:
+    """{(watchman_id, month): (amount, is_override)} for each watchman and month."""
+    from models import WatchmanSalary
+
+    overrides = {}
+    if watchmen and months:
+        rows = WatchmanSalary.query.filter(
+            WatchmanSalary.watchman_id.in_([w.id for w in watchmen]),
+            WatchmanSalary.month >= months[0], WatchmanSalary.month <= months[-1]).all()
+        overrides = {(r.watchman_id, r.month): q2(r.amount) for r in rows}
+    grid = {}
+    for w in watchmen:
+        for m in months:
+            if (w.id, m) in overrides:
+                grid[(w.id, m)] = (overrides[(w.id, m)], True)
+            else:
+                grid[(w.id, m)] = (q2(w.monthly_salary), False)
+    return grid
 
 
 def watchman_settlement(period: Period) -> dict:
     """Per-watchman salary, petty cash for the period, and net payable.
 
-    Petty cash is any **expense** transaction tagged to a watchman
-    (``Transaction.watchman_id``), entered from the Expenses tab.
+    Salary is added up month by month: each month uses that month's salary if
+    one was set, otherwise the watchman's default. Petty cash is any
+    **expense** transaction tagged to a watchman (``Transaction.watchman_id``),
+    entered from the Expenses tab.
     """
     from sqlalchemy import func
 
     from models import Watchman
 
-    months = months_in_period(period)
+    month_starts = period_month_starts(period)
+    months = len(month_starts)
     watchmen = Watchman.query.filter_by(is_active=True).order_by(
         Watchman.sort_order, Watchman.id
     ).all()
+    grid = salary_grid(watchmen, month_starts)
 
     # Sum tagged expenses per watchman within the period, in one query.
     totals_query = apply_period(
@@ -398,7 +434,8 @@ def watchman_settlement(period: Period) -> dict:
     salary_total = petty_total = net_total = Decimal("0")
     for w in watchmen:
         monthly = q2(w.monthly_salary)
-        salary = q2(monthly * months)
+        by_month = [grid[(w.id, m)] for m in month_starts]
+        salary = q2(sum((amount for amount, _ in by_month), Decimal("0")))
         petty = petty_by_watchman.get(w.id, Decimal("0"))
         net = q2(salary - petty)
         rows.append(
@@ -406,6 +443,7 @@ def watchman_settlement(period: Period) -> dict:
                 "watchman": w,
                 "name": w.name,
                 "monthly_salary": monthly,
+                "varies": len({amount for amount, _ in by_month}) > 1 or any(o for _, o in by_month),
                 "salary": salary,
                 "petty": petty,
                 "net": net,
@@ -418,6 +456,8 @@ def watchman_settlement(period: Period) -> dict:
     return {
         "rows": rows,
         "months": months,
+        "month_starts": month_starts,
+        "grid": grid,
         "salary_total": q2(salary_total),
         "petty_total": q2(petty_total),
         "net_total": q2(net_total),

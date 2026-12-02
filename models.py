@@ -131,6 +131,25 @@ class Setting(db.Model):
             db.session.add(Setting(key=key, value=value))
 
 
+class WatchmanSalary(db.Model):
+    """A watchman's salary for one month, when it differs from their default.
+
+    Months without a row use ``Watchman.monthly_salary`` (the default, 20,000).
+    """
+
+    __tablename__ = "watchman_salaries"
+
+    id = db.Column(db.Integer, primary_key=True)
+    watchman_id = db.Column(db.Integer, db.ForeignKey("watchmen.id", ondelete="CASCADE"), nullable=False, index=True)
+    # Always the first day of the month.
+    month = db.Column(db.Date, nullable=False)
+    amount = db.Column(db.Numeric(12, 2), nullable=False)
+
+    __table_args__ = (
+        db.UniqueConstraint("watchman_id", "month", name="uq_watchman_salaries_watchman_month"),
+    )
+
+
 class Watchman(db.Model):
     """A watchman on a fixed monthly salary.
 

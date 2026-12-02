@@ -9,7 +9,8 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from models import (
-    ExPartner, GroundBooking, GroundPayment, MailRecipient, Partner, Setting, Transaction, Watchman, db,
+    ExPartner, GroundBooking, GroundPayment, MailRecipient, Partner, Setting, Transaction, Watchman,
+    WatchmanSalary, db,
 )
 
 # Bump only if the shape below changes in a way a restore must branch on.
@@ -139,6 +140,13 @@ def build_backup(generated_at=None) -> dict:
             for w in watchmen
         ],
         "ground_bookings": [_booking_row(b) for b in bookings],
+        # Months where a watchman's salary differs from their default.
+        "watchman_salaries": [
+            {"watchman": watchman_name.get(s.watchman_id), "month": s.month.strftime("%Y-%m"),
+             "amount": f"{Decimal(s.amount or 0):.2f}"}
+            for s in WatchmanSalary.query.order_by(WatchmanSalary.month, WatchmanSalary.id)
+            if s.watchman_id in watchman_name
+        ],
         "ex_partners": [
             {
                 "name": e.name,
@@ -224,6 +232,7 @@ def restore_backup(data: dict) -> dict:
 
     GroundBooking.query.delete()
     GroundPayment.query.delete()
+    WatchmanSalary.query.delete()
     ExPartner.query.delete()
     Watchman.query.delete()
     Transaction.query.delete()
@@ -294,6 +303,19 @@ def restore_backup(data: dict) -> dict:
         ))
 
     _add_bookings(data.get("ground_bookings") or [])
+
+    seen_pay = set()
+    for row in data.get("watchman_salaries") or []:
+        w = watchmen_by_name.get(row.get("watchman")) if isinstance(row, dict) else None
+        try:
+            year, month = (int(x) for x in str(row.get("month", "")).split("-")[:2])
+            key = (w.id, date(year, month, 1)) if w else None
+            amount = Decimal(str(row.get("amount", "")))
+        except (ValueError, ArithmeticError, AttributeError):
+            continue
+        if key and key not in seen_pay and amount.is_finite():
+            seen_pay.add(key)
+            db.session.add(WatchmanSalary(watchman_id=key[0], month=key[1], amount=amount))
 
     # Older backups predate the mail list; keep the current one in that case.
     if "mail_recipients" in data:

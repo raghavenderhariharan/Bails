@@ -776,3 +776,7 @@ button.cal__chip:hover { filter: brightness(.95); outline: 1px solid var(--line-
   padding: .55rem .8rem; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); }
 .site-sync > svg { width: 16px; height: 16px; color: var(--brand-green); flex: none; }
 .site-sync__c { display: block; color: var(--ink-muted); }
+
+/* Watchman salary that differs from the default for that month */
+.pay--override { border-color: var(--brand-green) !important; background: color-mix(in srgb, var(--brand-green) 12%, var(--surface)) !important; font-weight: 600; }
+span.pay--override { color: var(--brand-green-dark); padding: .1rem .3rem; border-radius: 4px; }
