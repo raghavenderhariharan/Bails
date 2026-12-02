@@ -118,9 +118,11 @@
       </button>
     </form>
 
+    {% if partner_login %}
     <p class="login-foot">
       <a href="{{ url_for('login', next=next_target) }}">&larr; Back</a>
     </p>
+    {% endif %}
 
   {# ---------------------------------------------------------------- #}
   {# Step 2b: partner passcode (only when PARTNER_PASSCODE is set)    #}

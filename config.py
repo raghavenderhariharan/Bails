@@ -101,6 +101,11 @@ class Config:
     # front of the partner (view-only) door without touching any code.
     PARTNER_PASSCODE = os.environ.get("PARTNER_PASSCODE", "").strip()
 
+    # The Partner (view-only) sign-in is switched off: the start screen goes
+    # straight to the Admin password, and any partner session still open is
+    # signed out. Set PARTNER_LOGIN=1 to bring the Partner door back.
+    PARTNER_LOGIN = os.environ.get("PARTNER_LOGIN", "").strip().lower() in ("1", "true", "yes", "on")
+
     # Session hardening
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = "Lax"

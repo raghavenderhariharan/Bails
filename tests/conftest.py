@@ -11,6 +11,8 @@ _PINNED = {
     "ADMIN_PASSWORD": "Admin123",
     "SECRET_KEY": "test-secret",
     "PARTNER_PASSCODE": "",
+    # The role tests exercise the Partner door; test_sign_in_admin_only.py turns it off.
+    "PARTNER_LOGIN": "1",
     "DRIVE_EXPORT_DIR": "",
     "DRIVE_EXPORT_FILENAME": "BailsLedgerBook.xlsx",
     "TRUSTED_PROXY_COUNT": "0",

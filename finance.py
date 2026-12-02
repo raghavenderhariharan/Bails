@@ -9,7 +9,7 @@ from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional
 
-from sqlalchemy import case, func
+from sqlalchemy import case, func, or_
 
 from models import EXPENSE, INCOME, Setting, Transaction, db
 
@@ -622,3 +622,75 @@ def period_months(period: Period) -> list:
         })
         running = q2(running + net)
     return months
+
+
+# --------------------------------------------------------------------------- #
+# Money held in personal accounts ("Paid by Raghu" / "Paid to Raghu")
+# --------------------------------------------------------------------------- #
+
+import re as _re
+
+_PAID_RE = _re.compile(r"\bpaid\s+(by|to)\b[\s:\-]*(.+)", _re.I)
+
+
+def paid_tag(party: str):
+    """('by' | 'to', name) from a party like "Paid by Raghu", else None."""
+    m = _PAID_RE.search(party or "")
+    if not m:
+        return None
+    name = _re.sub(r"\s+", " ", m.group(2)).strip(" .,;-")
+    return (m.group(1).lower(), name) if name else None
+
+
+def person_balances(period: Period) -> dict:
+    """Who is holding the ground's money while it sits in personal accounts.
+
+    From each entry's Party:
+    * "Paid to X": the money went into X's account (e.g. a customer paid Raghu),
+      so X is holding that much for the ground.
+    * "Paid by X": X paid it out of their own account (e.g. Raghu paid the
+      electricity bill), so the ground owes X that much.
+
+    Holding = paid to − paid by. Positive: X has the ground's money with them.
+    Negative: the ground owes X. Shown for the period and to date (every entry
+    up to the period's end).
+    """
+    query = Transaction.query.filter(
+        or_(Transaction.party.ilike("%paid by%"), Transaction.party.ilike("%paid to%")))
+    if period.end:
+        query = query.filter(Transaction.txn_date <= period.end)
+
+    people = {}
+    for t in query.all():
+        tag = paid_tag(t.party)
+        if not tag:
+            continue
+        way, name = tag
+        row = people.setdefault(name.casefold(), {
+            "name": name, "to": Decimal("0"), "by": Decimal("0"),
+            "to_date_to": Decimal("0"), "to_date_by": Decimal("0"), "entries": 0})
+        amount = Decimal(t.amount or 0)
+        row["to_date_" + way] += amount
+        if period.start is None or t.txn_date >= period.start:
+            row[way] += amount
+            row["entries"] += 1
+
+    rows = []
+    for row in sorted(people.values(), key=lambda r: r["name"].casefold()):
+        rows.append({
+            "name": row["name"],
+            "to": q2(row["to"]), "by": q2(row["by"]), "net": q2(row["to"] - row["by"]),
+            "entries": row["entries"],
+            "holding": q2(row["to_date_to"] - row["to_date_by"]),
+        })
+
+    untagged = apply_period(Transaction.query, period).filter(
+        ~or_(Transaction.party.ilike("%paid by%"), Transaction.party.ilike("%paid to%"))).count()
+    return {
+        "rows": rows,
+        "to": q2(sum((r["to"] for r in rows), Decimal("0"))),
+        "by": q2(sum((r["by"] for r in rows), Decimal("0"))),
+        "net": q2(sum((r["net"] for r in rows), Decimal("0"))),
+        "holding": q2(sum((r["holding"] for r in rows), Decimal("0"))),
+        "untagged": untagged,
+    }

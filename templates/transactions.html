@@ -33,6 +33,58 @@
   </div>
 </div>
 
+<div class="card" style="margin-bottom:1rem">
+  <div class="card__head">
+    <h2>Money in personal accounts</h2>
+    <span class="spacer"></span>
+    <span class="small muted">From the Party: &ldquo;Paid to Raghu&rdquo; adds to Raghu, &ldquo;Paid by Raghu&rdquo; takes away</span>
+  </div>
+  <div class="card__body card__body--flush">
+    {% if people.rows %}
+      <div class="table-scroll">
+        <table class="ledger">
+          <thead><tr>
+            <th>Person</th>
+            <th class="num">Paid to them</th><th class="num">Paid by them</th>
+            <th class="num">Net &middot; {{ period.label }}</th>
+            <th class="num">Holding {{ 'to ' ~ period.end.strftime('%d %b %Y') if period.end else 'to date' }}</th>
+          </tr></thead>
+          <tbody>
+            {% for p in people.rows %}
+              <tr>
+                <td><strong>{{ p.name }}</strong> <span class="small muted">{{ p.entries }} entr{{ 'y' if p.entries == 1 else 'ies' }}</span></td>
+                <td class="num v-pos">{{ CURRENCY }}{{ p.to | money }}</td>
+                <td class="num v-neg">{{ CURRENCY }}{{ p.by | money }}</td>
+                <td class="num {{ 'v-neg' if p.net < 0 else '' }}">{{ '−' if p.net < 0 }}{{ CURRENCY }}{{ (p.net | abs) | money }}</td>
+                <td class="num">
+                  <strong class="{{ 'v-neg' if p.holding < 0 else '' }}">{{ CURRENCY }}{{ (p.holding | abs) | money }}</strong>
+                  <div class="small muted">{% if p.holding > 0 %}{{ p.name }} holds this for the ground{% elif p.holding < 0 %}Ground owes {{ p.name }}{% else %}Settled{% endif %}</div>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+          <tfoot>
+            <tr>
+              <td>Total</td>
+              <td class="num">{{ CURRENCY }}{{ people.to | money }}</td>
+              <td class="num">{{ CURRENCY }}{{ people.by | money }}</td>
+              <td class="num">{{ '−' if people.net < 0 }}{{ CURRENCY }}{{ (people.net | abs) | money }}</td>
+              <td class="num">{{ '−' if people.holding < 0 }}{{ CURRENCY }}{{ (people.holding | abs) | money }}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      {% if people.untagged %}
+        <p class="small muted" style="margin:.6rem .9rem">{{ people.untagged }} entr{{ 'y' if people.untagged == 1 else 'ies' }} in {{ period.label }} {{ 'has' if people.untagged == 1 else 'have' }} no &ldquo;Paid by&rdquo; or &ldquo;Paid to&rdquo; in the Party, so {{ 'it is' if people.untagged == 1 else 'they are' }} not counted here.</p>
+      {% endif %}
+    {% else %}
+      <div class="empty">
+        <p>No entries name a person yet. Put <strong>Paid to Raghu</strong> in the Party of an income received into Raghu&rsquo;s account, or <strong>Paid by Raghu</strong> on an expense Raghu paid from his own account.</p>
+      </div>
+    {% endif %}
+  </div>
+</div>
+
 <div class="card">
   <div class="card__head">
     <h2>Ledger</h2>

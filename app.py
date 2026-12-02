@@ -14,7 +14,8 @@ from functools import wraps
 from urllib.parse import urlsplit
 
 from flask import (
-    Flask, Response, abort, flash, jsonify, redirect, render_template, request, session, url_for,
+    Flask, Response, abort, current_app, flash, jsonify, redirect, render_template, request, session,
+    url_for,
 )
 from flask_wtf.csrf import CSRFError, CSRFProtect
 from sqlalchemy import or_, text
@@ -26,7 +27,7 @@ from config import Config
 from finance import (
     MONTH_NAMES, PERIOD_TAGS, apply_period, balance_as_of, category_breakdown, data_bounds, file_label, file_stem,
     fmt_money, LEASE_VALUE_KEY, booking_summary, ground_settlement, lease_value, net_label,
-    opening_balance, parse_period, partner_shares, period_months, period_opening, q2, totals,
+    opening_balance, parse_period, partner_shares, period_months, period_opening, person_balances, q2, totals,
     trend_window, watchman_settlement,
 )
 from models import (
@@ -212,6 +213,8 @@ def current_role():
     if not session.get("authed"):
         return None
     role = session.get("role")
+    if role == ROLE_PARTNER and not current_app.config.get("PARTNER_LOGIN"):
+        return None  # partner sign-in is switched off
     return role if role in ROLES else None
 
 
@@ -484,6 +487,7 @@ def _register_filters(app: Flask) -> None:
             "is_admin": is_admin(),
             "can_edit": is_admin(),
             "partner_passcode_required": bool(app.config.get("PARTNER_PASSCODE")),
+            "partner_login": bool(app.config.get("PARTNER_LOGIN")),
             "drive_sync_ready": _drive_ready(app),
             "mail_transport": mailer.transport() if is_admin() else "",
             "current_year": date.today().year,
@@ -531,7 +535,8 @@ def _register_routes(app: Flask) -> None:
 
         next_target = request.values.get("next")
         # ?as=admin shows the password step; otherwise show the role chooser.
-        step = "admin" if request.values.get("as") == "admin" else "choose"
+        # With partner sign-in switched off there is nothing to choose.
+        step = "admin" if (request.values.get("as") == "admin" or not app.config.get("PARTNER_LOGIN")) else "choose"
         wait = _locked_out(app)
 
         if request.method == "POST":
@@ -560,6 +565,9 @@ def _register_routes(app: Flask) -> None:
         """Partner sign-in: view only, and password-free unless PARTNER_PASSCODE is set."""
         if current_role() is not None:
             return redirect(url_for("dashboard"))
+        if not app.config.get("PARTNER_LOGIN"):
+            flash("Partner sign-in is turned off. Sign in as Admin.", "error")
+            return redirect(url_for("login"))
 
         expected = app.config.get("PARTNER_PASSCODE", "")
         if expected:
@@ -726,6 +734,7 @@ def _register_routes(app: Flask) -> None:
             filtered=bool(kind or search),
             kind_filter=kind,
             search=search,
+            people=person_balances(period),
             **_filter_context(period),
         )
 
