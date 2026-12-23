@@ -7,7 +7,9 @@
     <button type="button" class="cal__chip {{ 'cal__chip--full' if whole else 'cal__chip--booked' }}"
             title="{{ chip_title }} — click to edit or unblock"
             data-edit-booking data-id="{{ b.id }}" data-date="{{ b.booking_date.isoformat() }}"
-            data-slot="{{ b.slot }}" data-by="{{ b.booked_by }}" data-note="{{ b.note }}">
+            data-slot="{{ b.slot }}" data-by="{{ b.booked_by }}" data-note="{{ b.note }}"
+            data-discussed="{{ b.amount_discussed | money }}" data-advance="{{ b.amount_advance | money }}"
+            data-paid="{{ b.amount_paid | money }}">
       {{ b.slot }}{% if b.booked_by %}<span class="cal__who"><span class="cal__sep"> · </span>{{ b.booked_by }}</span>{% endif %}
     </button>
   {% else %}
@@ -137,6 +139,97 @@
   </div>
 </div>
 
+{% if payments %}
+{% macro inr(v) %}{{ '−' if v < 0 }}{{ CURRENCY }}{{ (v | abs) | money }}{% endmacro %}
+<div class="card" style="margin-bottom:1rem">
+  <div class="card__head">
+    <h2>Booking payments &middot; {{ month_label }}</h2>
+    <span class="spacer"></span>
+    <span class="small muted">Admin only &middot; Pending = discussed &minus; advance &minus; paid on the day</span>
+  </div>
+  <div class="card__body">
+    <div class="grid grid--kpi" style="margin-bottom:.8rem">
+      <div class="kpi kpi--net"><div class="kpi__label">Discussed</div><div class="kpi__value">{{ inr(payments.discussed) }}</div></div>
+      <div class="kpi kpi--open"><div class="kpi__label">Advance</div><div class="kpi__value">{{ inr(payments.advance) }}</div></div>
+      <div class="kpi kpi--credit"><div class="kpi__label">Paid on the day</div><div class="kpi__value kpi__value--credit">{{ inr(payments.paid) }}</div></div>
+      <div class="kpi kpi--debit"><div class="kpi__label">Pending</div><div class="kpi__value {{ 'kpi__value--debit' if payments.pending > 0 }}">{{ inr(payments.pending) }}</div></div>
+    </div>
+  </div>
+  <div class="card__body card__body--flush">
+    {% if payments.rows %}
+      <div class="table-scroll">
+        <table class="ledger">
+          <thead><tr><th>Date</th><th>Slot</th><th>Booked by</th><th class="num">Discussed</th><th class="num">Advance</th>
+            <th class="num">Paid</th><th class="num">Pending</th><th>Status</th><th class="col-actions"></th></tr></thead>
+          <tbody>
+            {% for r in payments.rows %}{% set b = r.booking %}
+              <tr class="{{ 'row--muted' if r.status == 'Not set' }}">
+                <td class="nowrap">{{ b.booking_date.strftime('%a %d %b') }}</td>
+                <td class="nowrap">{{ b.slot }}</td>
+                <td>{{ b.booked_by or '—' }}</td>
+                <td class="num">{{ inr(r.discussed) }}</td>
+                <td class="num">{{ inr(r.advance) }}</td>
+                <td class="num">{{ inr(r.paid) }}</td>
+                <td class="num {{ 'v-neg' if r.pending > 0 else '' }}"><strong>{{ inr(r.pending) }}</strong></td>
+                <td><span class="tag {{ {'Pending': 'tag--debit', 'Paid': 'tag--credit', 'Overpaid': 'tag--debit'}.get(r.status, '') }}">{{ r.status }}</span></td>
+                <td class="col-actions">
+                  <button class="btn btn--sm btn--ghost" type="button" data-edit-booking data-id="{{ b.id }}"
+                          data-date="{{ b.booking_date.isoformat() }}" data-slot="{{ b.slot }}" data-by="{{ b.booked_by }}"
+                          data-note="{{ b.note }}" data-discussed="{{ b.amount_discussed | money }}"
+                          data-advance="{{ b.amount_advance | money }}" data-paid="{{ b.amount_paid | money }}">Edit</button>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+          <tfoot>
+            <tr><td colspan="3">Total &middot; {{ payments.rows | length }} block{{ '' if payments.rows | length == 1 else 's' }}{% if payments.unset %} ({{ payments.unset }} without an amount){% endif %}</td>
+              <td class="num">{{ inr(payments.discussed) }}</td><td class="num">{{ inr(payments.advance) }}</td>
+              <td class="num">{{ inr(payments.paid) }}</td><td class="num">{{ inr(payments.pending) }}</td><td colspan="2"></td></tr>
+          </tfoot>
+        </table>
+      </div>
+    {% else %}
+      <div class="empty"><p>Nothing blocked in {{ month_label }}.</p></div>
+    {% endif %}
+  </div>
+</div>
+
+{% if organizers and organizers.rows %}
+<div class="card" style="margin-bottom:1rem">
+  <div class="card__head">
+    <h2>By organizer &middot; all bookings</h2>
+    <span class="spacer"></span>
+    <span class="small muted">Admin only &middot; most pending first</span>
+  </div>
+  <div class="card__body card__body--flush">
+    <div class="table-scroll">
+      <table class="ledger">
+        <thead><tr><th>Organizer</th><th class="num">Blocks</th><th class="num">Discussed</th><th class="num">Advance</th>
+          <th class="num">Paid</th><th class="num">Pending</th><th>Next booking</th></tr></thead>
+        <tbody>
+          {% for o in organizers.rows %}
+            <tr>
+              <td><strong>{{ o.name }}</strong></td>
+              <td class="num">{{ o.blocks }}</td>
+              <td class="num">{{ inr(o.discussed) }}</td>
+              <td class="num">{{ inr(o.advance) }}</td>
+              <td class="num">{{ inr(o.paid) }}</td>
+              <td class="num {{ 'v-neg' if o.pending > 0 else '' }}"><strong>{{ inr(o.pending) }}</strong></td>
+              <td class="nowrap small">{{ o.next.strftime('%a %d %b %Y') if o.next else '—' }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr><td>Total</td><td></td><td class="num">{{ inr(organizers.discussed) }}</td><td class="num">{{ inr(organizers.advance) }}</td>
+            <td class="num">{{ inr(organizers.paid) }}</td><td class="num">{{ inr(organizers.pending) }}</td><td></td></tr>
+        </tfoot>
+      </table>
+    </div>
+  </div>
+</div>
+{% endif %}
+{% endif %}
+
 <dialog class="modal" id="dayModal" aria-labelledby="dayModalTitle"
         data-admin="{{ '1' if is_admin else '' }}" data-month="{{ month_key }}"
         {% if is_admin %}data-delete-base="/calendar/" data-csrf="{{ csrf_token() }}"
@@ -194,6 +287,21 @@
           <input type="text" id="b-note" name="note" placeholder="Optional" autocomplete="off">
         </div>
       </div>
+      <div class="money-row">
+        <div class="field">
+          <label for="b-disc">Discussed amount ({{ CURRENCY }})</label>
+          <input type="text" inputmode="decimal" id="b-disc" name="amount_discussed" class="num" placeholder="0" autocomplete="off" data-money="discussed">
+        </div>
+        <div class="field">
+          <label for="b-adv">Advance ({{ CURRENCY }})</label>
+          <input type="text" inputmode="decimal" id="b-adv" name="amount_advance" class="num" placeholder="0" autocomplete="off" data-money="advance">
+        </div>
+        <div class="field money-pending">
+          <label>Pending</label>
+          <strong data-money-pending>{{ CURRENCY }}0</strong>
+        </div>
+      </div>
+      <p class="small muted" style="margin:.35rem 0 0">Only Admin sees these amounts. With several slots ticked, each slot gets these amounts.</p>
     </div>
     <div class="modal__foot">
       <button class="btn btn--ghost" type="button" data-close-block>Cancel</button>
@@ -267,7 +375,18 @@
           <label for="bk-note">Note</label>
           <input type="text" id="bk-note" name="note" maxlength="255" autocomplete="off" placeholder="Optional">
         </div>
+        <div class="field">
+          <label for="bk-disc">Discussed amount per block ({{ CURRENCY }})</label>
+          <input type="text" inputmode="decimal" id="bk-disc" name="amount_discussed" class="num" placeholder="Optional" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="bk-adv">Advance per block ({{ CURRENCY }})</label>
+          <input type="text" inputmode="decimal" id="bk-adv" name="amount_advance" class="num" placeholder="Optional" autocomplete="off">
+        </div>
       </div>
+      <p class="small muted" style="margin:.35rem 0 0">Amounts are for Admin only. In a pasted list, a row&rsquo;s own amounts (the first two
+        money columns after the time, e.g. Rate / game and Advance adjusted) win over these. Blocks already on the calendar for
+        the same organizer get their amounts updated.</p>
 
       <div class="bulk-preview" data-bulk-preview hidden></div>
     </div>
@@ -313,6 +432,25 @@
           <input type="text" id="k-note" name="note" autocomplete="off">
         </div>
       </div>
+      <div class="money-row">
+        <div class="field">
+          <label for="k-disc">Discussed amount ({{ CURRENCY }})</label>
+          <input type="text" inputmode="decimal" id="k-disc" name="amount_discussed" class="num" placeholder="0" autocomplete="off" data-money="discussed">
+        </div>
+        <div class="field">
+          <label for="k-adv">Advance ({{ CURRENCY }})</label>
+          <input type="text" inputmode="decimal" id="k-adv" name="amount_advance" class="num" placeholder="0" autocomplete="off" data-money="advance">
+        </div>
+        <div class="field">
+          <label for="k-paid">Paid on the day ({{ CURRENCY }})</label>
+          <input type="text" inputmode="decimal" id="k-paid" name="amount_paid" class="num" placeholder="0" autocomplete="off" data-money="paid">
+        </div>
+        <div class="field money-pending">
+          <label>Pending</label>
+          <strong data-money-pending>{{ CURRENCY }}0</strong>
+        </div>
+      </div>
+      <p class="small muted" style="margin:.35rem 0 0">Pending = discussed &minus; advance &minus; paid on the day. Only Admin sees these amounts.</p>
     </div>
     <div class="modal__foot">
       <button class="btn btn--danger" type="submit" data-unblock style="margin-right:auto"

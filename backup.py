@@ -34,6 +34,7 @@ def _txn_row(t, watchman_name):
         "description": t.description,
         "slot": t.slot,
         "party": t.party,
+        "organizer": t.organizer or "",
         "amount": f"{Decimal(t.amount or 0):.2f}",
         "notes": t.notes,
         "watchman": watchman_name.get(t.watchman_id),
@@ -43,7 +44,18 @@ def _txn_row(t, watchman_name):
 
 
 def _booking_row(b):
-    return {"booking_date": _iso(b.booking_date), "slot": b.slot, "booked_by": b.booked_by, "note": b.note}
+    return {"booking_date": _iso(b.booking_date), "slot": b.slot, "booked_by": b.booked_by, "note": b.note,
+            "amount_discussed": f"{Decimal(b.amount_discussed or 0):.2f}",
+            "amount_advance": f"{Decimal(b.amount_advance or 0):.2f}",
+            "amount_paid": f"{Decimal(b.amount_paid or 0):.2f}"}
+
+
+def _money(value):
+    try:
+        amount = Decimal(str(value if value not in (None, "") else "0"))
+    except (ArithmeticError, ValueError):
+        return Decimal("0")
+    return amount if amount.is_finite() and amount >= 0 else Decimal("0")
 
 
 def build_period_backup(period, generated_at=None) -> dict:
@@ -193,6 +205,7 @@ def _txn_from_backup(t, watchmen_by_name):
         description=str(t.get("description", ""))[:255],
         slot=str(t.get("slot", ""))[:40],
         party=str(t.get("party", ""))[:120],
+        organizer=str(t.get("organizer") or "")[:120] if kind == "income" else "",
         amount=Decimal(str(t.get("amount", "0"))),
         notes=str(t.get("notes", "")),
     )
@@ -355,6 +368,10 @@ def _add_bookings(rows) -> int:
             booking_date=when, slot=key[1],
             booked_by=str(b.get("booked_by", ""))[:120],
             note=str(b.get("note", ""))[:255],
+            # Older backups have no amounts: those blocks start at 0.
+            amount_discussed=_money(b.get("amount_discussed")),
+            amount_advance=_money(b.get("amount_advance")),
+            amount_paid=_money(b.get("amount_paid")),
         ))
     return len(seen)
 

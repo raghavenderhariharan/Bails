@@ -780,3 +780,9 @@ button.cal__chip:hover { filter: brightness(.95); outline: 1px solid var(--line-
 /* Watchman salary that differs from the default for that month */
 .pay--override { border-color: var(--brand-green) !important; background: color-mix(in srgb, var(--brand-green) 12%, var(--surface)) !important; font-weight: 600; }
 span.pay--override { color: var(--brand-green-dark); padding: .1rem .3rem; border-radius: 4px; }
+
+/* Block amounts (Admin) */
+.money-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: .6rem; margin-top: .9rem;
+  padding-top: .8rem; border-top: 1px dashed var(--line); }
+.money-pending strong { display: block; padding: .55rem 0; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.day-money { display: block; margin-top: .2rem; }

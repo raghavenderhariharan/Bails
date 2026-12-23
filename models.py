@@ -80,6 +80,9 @@ class Transaction(db.Model):
     description = db.Column(db.String(255), nullable=False, default="")
     slot = db.Column(db.String(40), nullable=False, default="")
     party = db.Column(db.String(120), nullable=False, default="")
+    # Who the income is from, as on the calendar's "Booked by" (e.g. "Octa
+    # Legends (Rohit)"). Powers the By organizer card; blank = not linked.
+    organizer = db.Column(db.String(120), nullable=False, default="", server_default="")
     # Always stored positive; `kind` carries the sign.
     amount = db.Column(db.Numeric(12, 2), nullable=False, default=Decimal("0"))
     notes = db.Column(db.Text, nullable=False, default="")
@@ -236,8 +239,20 @@ class GroundBooking(db.Model):
     slot = db.Column(db.String(40), nullable=False)
     booked_by = db.Column(db.String(120), nullable=False, default="")
     note = db.Column(db.String(255), nullable=False, default="")
+    # Money for this block (Admin only): the amount agreed with the organizer,
+    # the part of their advance set against this block, and what they paid on
+    # the day. Pending = discussed - advance - paid.
+    amount_discussed = db.Column(db.Numeric(12, 2), nullable=False, default=Decimal("0"),
+                                 server_default="0")
+    amount_advance = db.Column(db.Numeric(12, 2), nullable=False, default=Decimal("0"), server_default="0")
+    amount_paid = db.Column(db.Numeric(12, 2), nullable=False, default=Decimal("0"), server_default="0")
     created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=_utcnow)
     updated_at = db.Column(db.DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow)
+
+    @property
+    def amount_pending(self):
+        return (Decimal(self.amount_discussed or 0) - Decimal(self.amount_advance or 0)
+                - Decimal(self.amount_paid or 0))
 
     __table_args__ = (
         # The same slot can't be blocked twice on one day.

@@ -62,6 +62,12 @@
     submit.classList.toggle("btn--credit", kind === "income");
     submit.classList.toggle("btn--debit", kind === "expense");
     submit.classList.toggle("btn--primary", false);
+    // The organizer only applies to income.
+    var orgField = document.getElementById("organizerField");
+    if (orgField) {
+      orgField.hidden = kind !== "income";
+      if (kind !== "income") { var o = field("organizer"); if (o) o.value = ""; }
+    }
     // The watchman (petty-cash) tag only applies to expenses.
     if (watchmanField) {
       var isExpense = kind === "expense";
@@ -122,6 +128,7 @@
       field("description").value = data.description || "";
       field("slot").value = data.slot || "";
       field("party").value = data.party || "";
+      if (field("organizer")) field("organizer").value = data.organizer || "";
       field("notes").value = data.notes || "";
       setKind(data.kind || "income", data.category || "");
       var wsel = field("watchman_id");
@@ -610,6 +617,11 @@
     form.querySelector('[name="slot"]').value = d.slot;
     form.querySelector('[name="booked_by"]').value = d.by || "";
     form.querySelector('[name="note"]').value = d.note || "";
+    ["discussed", "advance", "paid"].forEach(function (k) {
+      var input = form.querySelector('[data-money="' + k + '"]');
+      if (input) input.value = (d[k] && d[k] !== "0") ? d[k] : "";
+    });
+    form.dispatchEvent(new Event("input", { bubbles: true }));
     form.removeAttribute("data-sent");
     form.querySelectorAll("button").forEach(function (b) { b.disabled = false; });
     window.BailsModal.open(modal);
@@ -690,6 +702,17 @@
   var body = modal.querySelector("[data-day-body]"), title = document.getElementById("dayModalTitle");
   var blockBtn = modal.querySelector("[data-day-block]");
   var SLOTS = ["Full Day", "7:00 AM", "10:45 AM", "2:30 PM"];
+  var CUR = document.body.getAttribute("data-currency") || "₹";
+  function inr(v) {
+    var n = Math.round(Math.abs(parseFloat(v) || 0)), str = String(n);
+    if (str.length > 3) {
+      var tail = str.slice(-3), head = str.slice(0, -3), g = [];
+      while (head.length > 2) { g.unshift(head.slice(-2)); head = head.slice(0, -2); }
+      if (head) g.unshift(head);
+      str = g.join(",") + "," + tail;
+    }
+    return CUR + str;
+  }
   var DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -740,11 +763,26 @@
         info.appendChild(el("span", { class: "tag" + (b.slot === "Full Day" ? " tag--debit" : "") }, b.slot));
         var who = [b.by, b.note].filter(Boolean).join(" · ");
         if (who) info.appendChild(el("span", { class: "small" }, " " + who));
+        if (admin && b.discussed !== undefined) {
+          var pend = parseFloat(b.pending) || 0;
+          var money = el("div", { class: "small day-money" });
+          if ((parseFloat(b.discussed) || 0) > 0) {
+            money.textContent = "Discussed " + inr(b.discussed) + " · Advance " + inr(b.advance) +
+              " · Paid " + inr(b.paid) + " · ";
+            money.appendChild(el("strong", { class: pend > 0 ? "v-neg" : "v-pos" },
+              pend > 0 ? "Pending " + inr(pend) : (pend < 0 ? "Overpaid " + inr(-pend) : "Fully paid")));
+          } else {
+            money.className += " muted";
+            money.textContent = "No amount set — use Edit to add the discussed amount.";
+          }
+          info.appendChild(money);
+        }
         li.appendChild(info);
         if (admin) {
           var acts = el("div", { class: "day-list__acts" });
           var edit = el("button", { type: "button", class: "btn btn--sm btn--ghost", "data-edit-booking": "",
-            "data-id": b.id, "data-date": b.date, "data-slot": b.slot, "data-by": b.by, "data-note": b.note }, "Edit");
+            "data-id": b.id, "data-date": b.date, "data-slot": b.slot, "data-by": b.by, "data-note": b.note,
+            "data-discussed": b.discussed || "", "data-advance": b.advance || "", "data-paid": b.paid || "" }, "Edit");
           acts.appendChild(edit);
           acts.appendChild(postForm(modal.getAttribute("data-delete-base") + b.id + "/delete", { next: next },
             el("button", { type: "submit", class: "btn btn--sm btn--danger" }, "Unblock")));
@@ -771,7 +809,8 @@
         if (who) info.appendChild(el("span", { class: "small muted" }, " " + who));
         li.appendChild(info);
         li.appendChild(postForm(modal.getAttribute("data-block-url"),
-          { booking_date: u.date, slot: u.slot, booked_by: u.by, note: u.note, reblock: "1", next: next },
+          { booking_date: u.date, slot: u.slot, booked_by: u.by, note: u.note, reblock: "1", next: next,
+            amount_discussed: u.discussed || "", amount_advance: u.advance || "", amount_paid: u.paid || "" },
           el("button", { type: "submit", class: "btn btn--sm" }, "Re-block")));
         undo.appendChild(li);
       });
@@ -869,4 +908,35 @@
   });
   document.getElementById("bulkModal").addEventListener("bails:open", function () { syncMode(); stale(); });
   syncMode();
+})();
+
+/* Block / Edit block dialogs: pending = discussed - advance - paid, as you type. */
+(function () {
+  "use strict";
+  var CUR = document.body.getAttribute("data-currency") || "₹";
+  function num(v) { var n = parseFloat(String(v || "").replace(/[^0-9.\-]/g, "")); return isFinite(n) ? n : 0; }
+  function inr(v) {
+    var neg = v < 0, str = String(Math.round(Math.abs(v)));
+    if (str.length > 3) {
+      var tail = str.slice(-3), head = str.slice(0, -3), g = [];
+      while (head.length > 2) { g.unshift(head.slice(-2)); head = head.slice(0, -2); }
+      if (head) g.unshift(head);
+      str = g.join(",") + "," + tail;
+    }
+    return (neg ? "−" : "") + CUR + str;
+  }
+  function update(form) {
+    var out = form.querySelector("[data-money-pending]");
+    if (!out) return;
+    var get = function (k) { var i = form.querySelector('[data-money="' + k + '"]'); return i ? num(i.value) : 0; };
+    var pending = get("discussed") - get("advance") - get("paid");
+    out.textContent = inr(pending);
+    out.className = pending > 0 ? "v-neg" : (pending < 0 ? "v-warn" : "");
+  }
+  document.querySelectorAll("form").forEach(function (form) {
+    if (!form.querySelector("[data-money-pending]")) return;
+    form.addEventListener("input", function () { update(form); });
+    form.addEventListener("reset", function () { setTimeout(function () { update(form); }, 0); });
+    update(form);
+  });
 })();

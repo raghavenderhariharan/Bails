@@ -73,6 +73,13 @@
           <input type="text" id="e-party" name="party" placeholder="Customer" autocomplete="off">
         </div>
 
+        <div class="field span-2" id="organizerField">
+          <label for="e-organizer">Organizer <span class="muted small">(income only &mdash; for the By organizer view)</span></label>
+          <input type="text" id="e-organizer" name="organizer" list="organizerList" maxlength="120" autocomplete="off"
+                 placeholder="e.g. Octa Legends (Rohit)">
+          <datalist id="organizerList">{% for o in organizer_names %}<option value="{{ o }}">{% endfor %}</datalist>
+        </div>
+
         <div class="field span-2" id="watchmanField" hidden>
           <label for="e-watchman">Petty cash for watchman <span class="muted small">(optional, expenses only)</span></label>
           <select id="e-watchman" name="watchman_id">

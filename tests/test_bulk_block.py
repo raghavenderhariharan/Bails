@@ -30,7 +30,8 @@ def test_paste_rows_from_excel(app):
     d = _preview(c, {"mode": "paste", "rows": SHEET})
     assert d["problems"] == [] and d["add"] == 5
     assert d["rows"][0] == {"date": "2026-11-14", "label": "Sat 14 Nov 2026", "slot": "7:00 AM",
-                            "by": "Octa Legends (Rohit)", "status": "add", "reason": ""}
+                            "by": "Octa Legends (Rohit)", "status": "add", "reason": "",
+                            "discussed": "", "advance": ""}
     body = post(c, "/calendar/bulk", {"mode": "paste", "rows": SHEET}, path="/calendar").get_data(as_text=True)
     assert "Blocked 5 slots." in body
     assert _rows(app)[-1] == ("2027-01-26", "Full Day", "A1 Corporate (Abdul Qadir)")

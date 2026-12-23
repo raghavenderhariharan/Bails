@@ -28,7 +28,8 @@ from config import Config
 from finance import (
     MONTH_NAMES, PERIOD_TAGS, apply_period, balance_as_of, category_breakdown, data_bounds, file_label, file_stem,
     fmt_money, LEASE_VALUE_KEY, booking_summary, ground_settlement, lease_value, net_label,
-    opening_balance, parse_period, partner_shares, period_months, period_opening, person_balances, q2, totals,
+    opening_balance, organizer_breakdown, parse_period, partner_shares, period_months, period_opening,
+    person_balances, q2, totals,
     trend_window, watchman_settlement,
 )
 from models import (
@@ -150,6 +151,19 @@ def _ensure_columns(app: Flask) -> None:
                     f"ALTER TABLE partners ADD COLUMN {column} {ddl} NOT NULL DEFAULT ''"))
                 db.session.commit()
                 app.logger.info("Added partners.%s", column)
+        if "organizer" not in columns:
+            db.session.execute(text(
+                "ALTER TABLE transactions ADD COLUMN organizer VARCHAR(120) NOT NULL DEFAULT ''"))
+            db.session.commit()
+            app.logger.info("Added transactions.organizer")
+        if "ground_bookings" in inspector.get_table_names():
+            booking_columns = {c["name"] for c in inspector.get_columns("ground_bookings")}
+            for column in ("amount_discussed", "amount_advance", "amount_paid"):
+                if column not in booking_columns:
+                    db.session.execute(text(
+                        f"ALTER TABLE ground_bookings ADD COLUMN {column} NUMERIC(12,2) NOT NULL DEFAULT 0"))
+                    db.session.commit()
+                    app.logger.info("Added ground_bookings.%s", column)
     except (OperationalError, ProgrammingError) as exc:  # pragma: no cover
         db.session.rollback()
         app.logger.warning("column migration skipped: %s", exc)
@@ -412,6 +426,8 @@ def _txn_from_form(form) -> dict:
         "description": _clip(form.get("description"), 255),
         "slot": _clip(form.get("slot"), 40),
         "party": _clip(form.get("party"), 120),
+        # Only income comes from an organizer.
+        "organizer": _clip(form.get("organizer"), 120) if kind == INCOME else "",
         "amount": _parse_amount(form.get("amount")),
         "notes": _clip(form.get("notes"), 2000),
         "watchman_id": _parse_watchman_id(form, kind),
@@ -443,6 +459,21 @@ def _safe_redirect(target, fallback_endpoint="dashboard"):
 # --------------------------------------------------------------------------- #
 # Template filters
 # --------------------------------------------------------------------------- #
+
+def _organizer_names() -> list:
+    """Names for the entry dialog's Organizer box: calendar organizers first."""
+    try:
+        names = [n for (n,) in db.session.query(GroundBooking.booked_by).distinct() if n and n.strip()]
+        names += [n for (n,) in db.session.query(Transaction.organizer).distinct() if n and n.strip()]
+    except Exception:  # pragma: no cover - never break a page over this
+        return []
+    seen, out = set(), []
+    for n in names:
+        if n.strip().casefold() not in seen:
+            seen.add(n.strip().casefold())
+            out.append(n.strip())
+    return sorted(out, key=str.casefold)
+
 
 def _register_filters(app: Flask) -> None:
     app.jinja_env.filters["money"] = fmt_money
@@ -494,6 +525,7 @@ def _register_filters(app: Flask) -> None:
             "current_year": date.today().year,
             "MONTH_NAMES": MONTH_NAMES,
             "PERIOD_TAGS": PERIOD_TAGS,
+            "organizer_names": _organizer_names() if is_admin() else [],
             "net_label": net_label,
         }
 
@@ -666,6 +698,7 @@ def _register_routes(app: Flask) -> None:
             watchman_names=watchman_names,
             summary=totals(period),
             breakdown=category_breakdown(period, kind),
+            organizers=organizer_breakdown(period) if kind == INCOME else None,
             search=search,
             active_category=category,
             categories=(INCOME_CATEGORIES if kind == INCOME else EXPENSE_CATEGORIES),
@@ -885,6 +918,61 @@ def _register_routes(app: Flask) -> None:
 
     # ---------------- booking calendar ----------------
 
+    def _booking_money(form, name, label, blank=Decimal("0")):
+        """A block's amount from the form: blank means ``blank``; else 0 or more rupees."""
+        raw = (form.get(name) or "").strip().replace(",", "").replace("\u20b9", "")
+        if not raw:
+            return blank
+        try:
+            value = q2(Decimal(raw))
+        except (InvalidOperation, ValueError):
+            raise FormError(f"{label} must be a number of rupees.")
+        if not value.is_finite() or value < 0 or value >= Decimal("100000000"):
+            raise FormError(f"{label} looks wrong \u2014 check it.")
+        return value
+
+    def _payment_status(discussed, pending):
+        if discussed <= 0:
+            return "Not set"
+        if pending > 0:
+            return "Pending"
+        return "Paid" if pending == 0 else "Overpaid"
+
+    def _booking_payments(bookings):
+        """The month's blocks with their money, for the Admin-only payments card."""
+        rows, totals = [], {"discussed": Decimal("0"), "advance": Decimal("0"), "paid": Decimal("0"),
+                            "pending": Decimal("0")}
+        for b in bookings:
+            row = {"booking": b, "discussed": q2(b.amount_discussed), "advance": q2(b.amount_advance),
+                   "paid": q2(b.amount_paid), "pending": q2(b.amount_pending)}
+            row["status"] = _payment_status(row["discussed"], row["pending"])
+            rows.append(row)
+            for key in totals:
+                totals[key] += row[key]
+        return {"rows": rows, **{k: q2(v) for k, v in totals.items()},
+                "unset": sum(1 for r in rows if r["status"] == "Not set")}
+
+    def _organizer_payments():
+        """Every organizer's blocks and money, across the whole calendar."""
+        people = {}
+        for b in GroundBooking.query.all():
+            name = (b.booked_by or "").strip() or "(no name)"
+            row = people.setdefault(name.casefold(), {
+                "name": name, "blocks": 0, "discussed": Decimal("0"), "advance": Decimal("0"),
+                "paid": Decimal("0"), "pending": Decimal("0"), "next": None})
+            row["blocks"] += 1
+            row["discussed"] += Decimal(b.amount_discussed or 0)
+            row["advance"] += Decimal(b.amount_advance or 0)
+            row["paid"] += Decimal(b.amount_paid or 0)
+            row["pending"] += b.amount_pending
+            if b.booking_date >= date.today() and (row["next"] is None or b.booking_date < row["next"]):
+                row["next"] = b.booking_date
+        rows = [{**r, **{k: q2(r[k]) for k in ("discussed", "advance", "paid", "pending")}}
+                for r in people.values() if r["discussed"] or r["advance"] or r["paid"]]
+        rows.sort(key=lambda r: (-r["pending"], r["name"].casefold()))
+        return {"rows": rows, **{k: q2(sum((r[k] for r in rows), Decimal("0")))
+                                 for k in ("discussed", "advance", "paid", "pending")}}
+
     def _calendar_changed():
         """Push the change to the public website's calendar (in the background)."""
         try:
@@ -948,7 +1036,12 @@ def _register_routes(app: Flask) -> None:
             this_month=date.today().strftime("%Y-%m"),
             bookings=bookings, full_days=full_days, blocked_slots=blocked_slots,
             day_bookings=[{"id": b.id, "date": b.booking_date.isoformat(), "slot": b.slot,
-                           "by": b.booked_by or "", "note": b.note or ""} for b in bookings],
+                           "by": b.booked_by or "", "note": b.note or "",
+                           **({"discussed": f"{q2(b.amount_discussed):f}", "advance": f"{q2(b.amount_advance):f}",
+                               "paid": f"{q2(b.amount_paid):f}", "pending": f"{q2(b.amount_pending):f}"}
+                              if is_admin() else {})} for b in bookings],
+            payments=_booking_payments(bookings) if is_admin() else None,
+            organizers=_organizer_payments() if is_admin() else None,
             unblocked=session.get("unblocked", []) if is_admin() else [],
             site_sync=sitesync.configured() if is_admin() else False,
             site_status=sitesync.last_status() if is_admin() else None,
@@ -993,8 +1086,17 @@ def _register_routes(app: Flask) -> None:
 
         booked_by = _clip(request.form.get("booked_by"), 120)
         note = _clip(request.form.get("note"), 255)
+        try:
+            discussed = _booking_money(request.form, "amount_discussed", "Discussed amount")
+            advance = _booking_money(request.form, "amount_advance", "Advance")
+            paid = _booking_money(request.form, "amount_paid", "Paid amount")
+        except FormError as exc:
+            flash(str(exc), "error")
+            return _safe_redirect(target, "booking_calendar")
         for s in slots:
-            db.session.add(GroundBooking(booking_date=when, slot=s, booked_by=booked_by, note=note))
+            db.session.add(GroundBooking(booking_date=when, slot=s, booked_by=booked_by, note=note,
+                                         amount_discussed=discussed, amount_advance=advance,
+                                         amount_paid=paid))
         try:
             db.session.commit()
         except IntegrityError:
@@ -1043,6 +1145,14 @@ def _register_routes(app: Flask) -> None:
         booking.slot = slot
         booking.booked_by = _clip(request.form.get("booked_by"), 120)
         booking.note = _clip(request.form.get("note"), 255)
+        try:
+            booking.amount_discussed = _booking_money(request.form, "amount_discussed", "Discussed amount")
+            booking.amount_advance = _booking_money(request.form, "amount_advance", "Advance")
+            booking.amount_paid = _booking_money(request.form, "amount_paid", "Paid amount")
+        except FormError as exc:
+            db.session.rollback()
+            flash(str(exc), "error")
+            return _safe_redirect(target, "booking_calendar")
         try:
             db.session.commit()
         except IntegrityError:
@@ -1097,20 +1207,35 @@ def _register_routes(app: Flask) -> None:
             return {(7, 0): "7:00 AM", (10, 45): "10:45 AM", (14, 30): "2:30 PM", (2, 30): "2:30 PM"}.get((hour, minute))
         return None
 
+    _MONEY_CELL = re.compile(r"(?:\u20b9|rs\.?|inr)?\s*(\d[\d,]*(?:\.\d{1,2})?)\s*(?:/-)?", re.I)
+
+    def _bulk_amount(cell):
+        """A pasted cell that is an amount of money (100 or more), else None."""
+        m = _MONEY_CELL.fullmatch(cell.strip())
+        if not m:
+            return None
+        try:
+            value = q2(Decimal(m.group(1).replace(",", "")))
+        except (InvalidOperation, ValueError):
+            return None
+        return value if Decimal("100") <= value < Decimal("100000000") else None
+
     def _bulk_paste(text):
-        """Rows pasted from a spreadsheet: Organizer · Date · Day · Time (any order).
+        """Rows pasted from a spreadsheet: Organizer · Date · Day · Time, then
+        optionally the discussed amount and the advance for that game.
 
+        The organizer is the first text cell; amounts are the first and second
+        cells that are money (other numbers and text after them are ignored).
         Lines without a date (headers, "Total") are skipped. Returns
-        (requests, problems)."""
-        import re
-
+        (rows, problems) with rows as (date, slot, booked_by, discussed, advance)."""
         requests_, problems = [], []
         for number, line in enumerate((text or "").splitlines(), start=1):
             if not line.strip():
                 continue
-            cells = [c.strip() for c in re.split(r"\t|,(?=\s*\S)|\s{2,}|;", line) if c.strip()]
+            # Split on tabs, ";", 2+ spaces, or a comma that isn't inside a number like 7,000.
+            cells = [c.strip() for c in re.split(r"\t|,(?!\d)(?=\s*\S)|\s{2,}|;", line) if c.strip()]
             when = slot = None
-            names = []
+            names, money = [], []
             for cell in cells:
                 if when is None:
                     try:
@@ -1125,7 +1250,16 @@ def _register_routes(app: Flask) -> None:
                 found = _bulk_slot(cell)
                 if found and slot is None:
                     slot = found
-                elif cell.lower() not in _DAY_WORDS:
+                    continue
+                amount = _bulk_amount(cell)
+                if amount is not None:
+                    money.append(amount)
+                elif cell.lower() not in _DAY_WORDS and not _bulk_slot(cell):
+                    try:
+                        if _bulk_date(cell):
+                            continue  # e.g. the Day column copied as a date
+                    except ValueError:
+                        pass
                     names.append(cell)
             if when is False:
                 continue
@@ -1147,19 +1281,36 @@ def _register_routes(app: Flask) -> None:
                                 rest, re.I)
                 slot = _bulk_slot(hit.group(0)) if hit else None
                 names = [line[:found.start()].strip(" ,;\t-")]
+                money = []
             if slot is None:
                 problems.append(f"Line {number}: no slot (7:00 AM, 10:45 AM, 2:30 PM or Full day) on {when:%d %b %Y}.")
                 continue
-            requests_.append((when, slot, _clip(" ".join(names), 120), ""))
+            discussed = money[0] if money else None
+            advance = money[1] if len(money) > 1 else None
+            if discussed is not None and advance is not None and advance > discussed:
+                problems.append(f"Line {number}: the advance ({fmt_money(advance)}) is more than the amount "
+                                f"({fmt_money(discussed)}) on {when:%d %b %Y}.")
+                continue
+            requests_.append((when, slot, _clip(names[0] if names else "", 120), discussed, advance))
         return requests_, problems
 
     def _bulk_requests(form):
-        """What the bulk dialog asked for, as (date, slot, booked_by, note) rows."""
+        """What the bulk dialog asked for, as rows of
+        (date, slot, booked_by, note, discussed, advance); an amount is None
+        when it wasn't given."""
         note = _clip(form.get("note"), 255)
+        try:
+            shared_discussed = _booking_money(form, "amount_discussed", "Discussed amount", blank=None)
+            shared_advance = _booking_money(form, "amount_advance", "Advance", blank=None)
+        except FormError as exc:
+            return [], [str(exc)]
         if form.get("mode") == "paste":
             rows, problems = _bulk_paste(form.get("rows"))
             default_by = _clip(form.get("booked_by"), 120)
-            return [(d, s, by or default_by, note) for d, s, by, _ in rows], problems
+            return [(d, s, by or default_by, note,
+                     shared_discussed if disc is None else disc,
+                     shared_advance if adv is None else adv)
+                    for d, s, by, disc, adv in rows], problems
         try:
             start = _parse_date(form.get("start"))
             end = _parse_date(form.get("end"))
@@ -1181,26 +1332,36 @@ def _register_routes(app: Flask) -> None:
         out, day = [], start
         while day <= end:
             if day.weekday() in days:
-                out += [(day, slot, booked_by, note) for slot in slots]
+                out += [(day, slot, booked_by, note, shared_discussed, shared_advance) for slot in slots]
             day += timedelta(days=1)
         return out, []
 
     def _bulk_plan(rows):
-        """Check every row against the calendar (and the rows before it)."""
+        """Check every row against the calendar (and the rows before it).
+
+        A row for a block that is already there (same organizer) becomes an
+        "update" when it brings amounts that differ from the block's."""
         if not rows:
             return []
         lo, hi = min(r[0] for r in rows), max(r[0] for r in rows)
-        taken = {}
+        taken, existing = {}, {}
         for b in GroundBooking.query.filter(GroundBooking.booking_date >= lo,
                                             GroundBooking.booking_date <= hi).all():
             taken.setdefault(b.booking_date, {})[b.slot] = b.booked_by or ""
+            existing[(b.booking_date, b.slot)] = b
         plan = []
-        for when, slot, by, note in rows:
+        for when, slot, by, note, discussed, advance in rows:
             day = taken.setdefault(when, {})
+            booking = None
             if slot in day:
                 same = (day[slot] or "").strip().lower() == (by or "").strip().lower()
                 status = "already" if same else "clash"
                 reason = "Already blocked" + ("" if same else f" for {day[slot] or 'someone else'}")
+                booking = existing.get((when, slot)) if same else None
+                if booking is not None and (
+                        (discussed is not None and q2(booking.amount_discussed) != discussed)
+                        or (advance is not None and q2(booking.amount_advance) != advance)):
+                    status, reason = "update", "Already blocked \u2014 amounts will be updated"
             elif FULL_DAY in day:
                 status, reason = "clash", f"Day blocked in full for {day[FULL_DAY] or 'someone else'}"
             elif slot == FULL_DAY and day:
@@ -1208,7 +1369,8 @@ def _register_routes(app: Flask) -> None:
             else:
                 status, reason = "add", ""
                 day[slot] = by
-            plan.append({"date": when, "slot": slot, "by": by, "note": note, "status": status, "reason": reason})
+            plan.append({"date": when, "slot": slot, "by": by, "note": note, "status": status, "reason": reason,
+                         "discussed": discussed, "advance": advance, "booking": booking})
         return plan
 
     @app.post("/calendar/site-sync")
@@ -1230,11 +1392,17 @@ def _register_routes(app: Flask) -> None:
             problems.append(f"That is {len(rows)} blocks; the most at once is {BULK_LIMIT}.")
             rows = []
         plan = _bulk_plan(rows)
+
+        def money(v):
+            return "" if v is None else f"{app.config['CURRENCY_SYMBOL']}{fmt_money(v)}"
+
         return jsonify(
             problems=problems,
             add=sum(1 for p in plan if p["status"] == "add"),
+            update=sum(1 for p in plan if p["status"] == "update"),
             rows=[{"date": p["date"].isoformat(), "label": p["date"].strftime("%a %d %b %Y"),
-                   "slot": p["slot"], "by": p["by"], "status": p["status"], "reason": p["reason"]}
+                   "slot": p["slot"], "by": p["by"], "status": p["status"], "reason": p["reason"],
+                   "discussed": money(p["discussed"]), "advance": money(p["advance"])}
                   for p in plan],
         )
 
@@ -1251,23 +1419,36 @@ def _register_routes(app: Flask) -> None:
             return _safe_redirect(target, "booking_calendar")
         plan = _bulk_plan(rows)
         added = [p for p in plan if p["status"] == "add"]
-        if not added:
+        updated = [p for p in plan if p["status"] == "update"]
+        if not added and not updated:
             flash("Nothing new to block: every slot asked for is already blocked.", "error")
             return _safe_redirect(target, "booking_calendar")
         for p in added:
-            db.session.add(GroundBooking(booking_date=p["date"], slot=p["slot"], booked_by=p["by"], note=p["note"]))
+            db.session.add(GroundBooking(booking_date=p["date"], slot=p["slot"], booked_by=p["by"], note=p["note"],
+                                         amount_discussed=p["discussed"] or Decimal("0"),
+                                         amount_advance=p["advance"] or Decimal("0")))
+        for p in updated:
+            if p["discussed"] is not None:
+                p["booking"].amount_discussed = p["discussed"]
+            if p["advance"] is not None:
+                p["booking"].amount_advance = p["advance"]
         try:
             db.session.commit()
         except IntegrityError:
             db.session.rollback()
             flash("Someone blocked one of those slots meanwhile. Nothing was saved; please try again.", "error")
             return _safe_redirect(target, "booking_calendar")
-        _calendar_changed()
-        skipped = [p for p in plan if p["status"] != "add"]
-        message = f"Blocked {len(added)} slot{'' if len(added) == 1 else 's'}."
+        if added:
+            _calendar_changed()
+        skipped = [p for p in plan if p["status"] not in ("add", "update")]
+        parts = []
+        if added:
+            parts.append(f"Blocked {len(added)} slot{'' if len(added) == 1 else 's'}.")
+        if updated:
+            parts.append(f"Updated the amounts on {len(updated)} block{'' if len(updated) == 1 else 's'}.")
         if skipped:
-            message += f" Skipped {len(skipped)} already blocked."
-        flash(message, "success" if not any(p["status"] == "clash" for p in skipped) else "warning")
+            parts.append(f"Skipped {len(skipped)} already blocked.")
+        flash(" ".join(parts), "success" if not any(p["status"] == "clash" for p in skipped) else "warning")
         return _safe_redirect(target, "booking_calendar")
 
     def _remember_unblocked(bookings):
@@ -1275,7 +1456,9 @@ def _register_routes(app: Flask) -> None:
         kept = [u for u in session.get("unblocked", [])
                 if not any(u["date"] == b.booking_date.isoformat() and u["slot"] == b.slot for b in bookings)]
         kept += [{"date": b.booking_date.isoformat(), "slot": b.slot,
-                  "by": b.booked_by or "", "note": b.note or ""} for b in bookings]
+                  "by": b.booked_by or "", "note": b.note or "",
+                  "discussed": f"{q2(b.amount_discussed):f}", "advance": f"{q2(b.amount_advance):f}",
+                  "paid": f"{q2(b.amount_paid):f}"} for b in bookings]
         session["unblocked"] = kept[-12:]
 
     def _forget_unblocked(when, slots):
