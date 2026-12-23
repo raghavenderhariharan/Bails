@@ -783,6 +783,7 @@ span.pay--override { color: var(--brand-green-dark); padding: .1rem .3rem; borde
 
 /* Block amounts (Admin) */
 .money-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: .6rem; margin-top: .9rem;
-  padding-top: .8rem; border-top: 1px dashed var(--line); }
+  padding-top: .8rem; border-top: 1px dashed var(--line); align-items: end; }
+.money-row .field > label { white-space: nowrap; }
 .money-pending strong { display: block; padding: .55rem 0; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
 .day-money { display: block; margin-top: .2rem; }

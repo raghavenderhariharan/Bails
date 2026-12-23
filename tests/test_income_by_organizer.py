@@ -52,3 +52,9 @@ def test_organizer_box_suggests_calendar_names(app):
 
 def test_expenses_tab_has_no_organizer_card(app):
     assert "<h2>By organizer" not in admin(app).get("/expenses").get_data(as_text=True)
+
+
+def test_income_shows_organizer_not_category_expenses_keep_category(app):
+    c = admin(app)
+    assert "<h2>By category</h2>" not in c.get("/income").get_data(as_text=True)
+    assert "<h2>By category</h2>" in c.get("/expenses").get_data(as_text=True)

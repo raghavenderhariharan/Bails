@@ -36,6 +36,7 @@
   </div>
 </div>
 
+{% if not is_income %}
 <div class="card" style="margin-bottom:1rem">
   <div class="card__head"><h2>By category</h2></div>
   <div class="card__body">
@@ -56,6 +57,7 @@
     {% endif %}
   </div>
 </div>
+{% endif %}
 
 {% if organizers is defined and organizers %}
 <div class="card" style="margin-bottom:1rem">
