@@ -62,12 +62,6 @@
     submit.classList.toggle("btn--credit", kind === "income");
     submit.classList.toggle("btn--debit", kind === "expense");
     submit.classList.toggle("btn--primary", false);
-    // The organizer only applies to income.
-    var orgField = document.getElementById("organizerField");
-    if (orgField) {
-      orgField.hidden = kind !== "income";
-      if (kind !== "income") { var o = field("organizer"); if (o) o.value = ""; }
-    }
     // The watchman (petty-cash) tag only applies to expenses.
     if (watchmanField) {
       var isExpense = kind === "expense";
@@ -128,7 +122,6 @@
       field("description").value = data.description || "";
       field("slot").value = data.slot || "";
       field("party").value = data.party || "";
-      if (field("organizer")) field("organizer").value = data.organizer || "";
       field("notes").value = data.notes || "";
       setKind(data.kind || "income", data.category || "");
       var wsel = field("watchman_id");

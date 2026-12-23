@@ -28,7 +28,7 @@ from config import Config
 from finance import (
     MONTH_NAMES, PERIOD_TAGS, apply_period, balance_as_of, category_breakdown, data_bounds, file_label, file_stem,
     fmt_money, LEASE_VALUE_KEY, booking_summary, ground_settlement, lease_value, net_label,
-    opening_balance, organizer_breakdown, parse_period, partner_shares, period_months, period_opening,
+    opening_balance, parse_period, partner_shares, period_months, period_opening,
     person_balances, q2, totals,
     trend_window, watchman_settlement,
 )
@@ -426,8 +426,6 @@ def _txn_from_form(form) -> dict:
         "description": _clip(form.get("description"), 255),
         "slot": _clip(form.get("slot"), 40),
         "party": _clip(form.get("party"), 120),
-        # Only income comes from an organizer.
-        "organizer": _clip(form.get("organizer"), 120) if kind == INCOME else "",
         "amount": _parse_amount(form.get("amount")),
         "notes": _clip(form.get("notes"), 2000),
         "watchman_id": _parse_watchman_id(form, kind),
@@ -459,21 +457,6 @@ def _safe_redirect(target, fallback_endpoint="dashboard"):
 # --------------------------------------------------------------------------- #
 # Template filters
 # --------------------------------------------------------------------------- #
-
-def _organizer_names() -> list:
-    """Names for the entry dialog's Organizer box: calendar organizers first."""
-    try:
-        names = [n for (n,) in db.session.query(GroundBooking.booked_by).distinct() if n and n.strip()]
-        names += [n for (n,) in db.session.query(Transaction.organizer).distinct() if n and n.strip()]
-    except Exception:  # pragma: no cover - never break a page over this
-        return []
-    seen, out = set(), []
-    for n in names:
-        if n.strip().casefold() not in seen:
-            seen.add(n.strip().casefold())
-            out.append(n.strip())
-    return sorted(out, key=str.casefold)
-
 
 def _register_filters(app: Flask) -> None:
     app.jinja_env.filters["money"] = fmt_money
@@ -525,7 +508,6 @@ def _register_filters(app: Flask) -> None:
             "current_year": date.today().year,
             "MONTH_NAMES": MONTH_NAMES,
             "PERIOD_TAGS": PERIOD_TAGS,
-            "organizer_names": _organizer_names() if is_admin() else [],
             "net_label": net_label,
         }
 
@@ -698,7 +680,6 @@ def _register_routes(app: Flask) -> None:
             watchman_names=watchman_names,
             summary=totals(period),
             breakdown=category_breakdown(period, kind),
-            organizers=organizer_breakdown(period) if kind == INCOME else None,
             search=search,
             active_category=category,
             categories=(INCOME_CATEGORIES if kind == INCOME else EXPENSE_CATEGORIES),
